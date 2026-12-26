@@ -29,6 +29,7 @@ type projectState struct {
 	Repo       *repoState            `json:"repo,omitempty"`
 	Traffic    *trafficState         `json:"traffic,omitempty"`
 	Releases   map[string]int64      `json:"releases,omitempty"`
+	Latest     string                `json:"latest_release,omitempty"`
 	NPM        *ledger               `json:"npm,omitempty"`
 	Crates     *int64                `json:"crates,omitempty"`
 	Docker     *int64                `json:"docker,omitempty"`

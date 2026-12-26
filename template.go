@@ -154,7 +154,7 @@ func (e *element) check() error {
 	})
 }
 
-func (e *element) fill(values map[string]int64, allowed map[string]string) error {
+func (e *element) fill(values map[string]int64, allowed, texts map[string]string) error {
 	if name, ok := e.attr("data-if"); ok {
 		if _, known := allowed[name]; !known {
 			return fmt.Errorf("data-if: %s is not listed in public", name)
@@ -168,13 +168,13 @@ func (e *element) fill(values map[string]int64, allowed map[string]string) error
 					continue
 				}
 			}
-			if err := c.fill(values, allowed); err != nil {
+			if err := c.fill(values, allowed, texts); err != nil {
 				return err
 			}
 			kept = append(kept, c)
 			continue
 		}
-		text, err := substitute(child.(string), values, allowed)
+		text, err := substitute(child.(string), values, allowed, texts)
 		if err != nil {
 			return err
 		}
@@ -183,7 +183,7 @@ func (e *element) fill(values map[string]int64, allowed map[string]string) error
 	e.children = kept
 	e.take("data-if")
 	for i := range e.attrs {
-		value, err := substitute(e.attrs[i].Value, values, allowed)
+		value, err := substitute(e.attrs[i].Value, values, allowed, texts)
 		if err != nil {
 			return err
 		}
@@ -192,10 +192,20 @@ func (e *element) fill(values map[string]int64, allowed map[string]string) error
 	return nil
 }
 
-func substitute(text string, values map[string]int64, allowed map[string]string) (string, error) {
+func substitute(text string, values map[string]int64, allowed, texts map[string]string) (string, error) {
 	var failed error
 	out := placeholderRE.ReplaceAllStringFunc(text, func(match string) string {
 		parts := placeholderRE.FindStringSubmatch(match)
+		if textNames[parts[1]] {
+			key := strings.TrimSuffix(parts[1]+":"+parts[2], ":")
+			value, known := texts[key]
+			if !known {
+				failed = fmt.Errorf("%s: unknown format", key)
+			} else if value == "" {
+				failed = fmt.Errorf("%s %w", key, errNotKnown)
+			}
+			return value
+		}
 		value, known := values[parts[1]]
 		if _, listed := allowed[parts[1]]; !listed {
 			failed = fmt.Errorf("%s is not listed in public", parts[1])
@@ -217,6 +227,21 @@ func substitute(text string, values map[string]int64, allowed map[string]string)
 		return ""
 	})
 	return out, failed
+}
+
+var textNames = map[string]bool{"today": true, "release": true}
+
+func (c *collector) texts(p projectConfig) map[string]string {
+	now := c.now()
+	release := ""
+	if st := c.st.Projects[p.Name]; st != nil {
+		release = st.Latest
+	}
+	major, _, _ := strings.Cut(strings.TrimPrefix(release, "v"), ".")
+	return map[string]string{
+		"today:day": now.Format("2"), "today:weekday": now.Format("Mon"), "today:month": now.Format("Jan"),
+		"release": release, "release:major": major,
+	}
 }
 
 func grouped(n int64) string {

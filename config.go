@@ -417,7 +417,7 @@ func (c *config) validate() error {
 			fail("%s.%w", at, err)
 		}
 		for _, field := range slices.Sorted(maps.Keys(p.Public)) {
-			if !fieldRE.MatchString(field) || field == "version" || field == "generated_at" {
+			if !fieldRE.MatchString(field) || field == "version" || field == "generated_at" || textNames[field] {
 				fail("%s.public: %q cannot be used as a field name", at, field)
 			}
 			if _, ok := publicValues[p.Public[field]]; !ok {

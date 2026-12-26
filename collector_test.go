@@ -257,6 +257,7 @@ func TestGitHub(t *testing.T) {
 	f.answer("/gh/repos/acme/icons", `{"stargazers_count":195,"forks_count":3,"subscribers_count":2,"open_issues_count":4}`)
 	assets := `[{"assets":[{"id":1,"name":"icons-linux","download_count":%d},{"id":2,"name":"SHA256SUMS","download_count":9},{"id":3,"name":"icons-linux.sigstore.json","download_count":9}]}]`
 	downloads := 7
+	f.answer("/gh/repos/acme/icons/releases/latest", `{"tag_name":"v1.0.0"}`)
 	f.mux.HandleFunc("/gh/repos/acme/icons/releases", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, assets, downloads) })
 	views := `{"count":5,"uniques":4,"views":[{"timestamp":"2026-12-24T00:00:00Z","count":3},{"timestamp":"2026-12-25T00:00:00Z","count":2,"uniques":2},{"timestamp":"2026-12-26T00:00:00Z","count":0,"uniques":0}]}`
 	f.mux.HandleFunc("/gh/repos/acme/icons/traffic/views", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, views) })
@@ -294,6 +295,7 @@ func TestReleasePages(t *testing.T) {
 		t.Fatalf("traffic needs a token, got %d sources", len(f.sources))
 	}
 	f.answer("/gh/repos/acme/icons", `{}`)
+	f.answer("/gh/repos/acme/icons/releases/latest", `{"tag_name":"v1.0.0"}`)
 	f.mux.HandleFunc("/gh/repos/acme/icons/releases", func(w http.ResponseWriter, r *http.Request) {
 		count, start := 100, 0
 		if r.FormValue("page") == "2" {

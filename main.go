@@ -12,6 +12,7 @@ import (
 	"slices"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 )
 
 var version = "dev"

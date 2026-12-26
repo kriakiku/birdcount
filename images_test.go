@@ -9,23 +9,27 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSubstitute(t *testing.T) {
 	values := map[string]int64{"stars": 195, "served": 1234567, "k": 1290, "big": 473884}
 	allowed := map[string]string{"stars": "", "served": "", "k": "", "big": "", "later": ""}
+	texts := map[string]string{"today:day": "26", "release": "", "release:major": "160"}
 	for text, want := range map[string]string{
 		"{{stars}} stars": "195 stars", "{{ served }}": "1,234,567", "{{served:plain}}": "1234567",
 		"{{served:short}}": "1.2M", "{{k:short}}": "1.2k", "{{big:short}}": "473k", "{{stars:short}}": "195",
+		"{{today:day}}": "26", "{{release:major}}": "160",
 	} {
-		if got, err := substitute(text, values, allowed); err != nil || got != want {
+		if got, err := substitute(text, values, allowed, texts); err != nil || got != want {
 			t.Errorf("%s: %q %v", text, got, err)
 		}
 	}
-	for text, want := range map[string]string{"{{income}}": "not listed", "{{later}}": "not known", "{{stars:odd}}": "unknown format"} {
-		if _, err := substitute(text, values, allowed); err == nil || !strings.Contains(err.Error(), want) {
+	for text, want := range map[string]string{"{{income}}": "not listed", "{{later}}": "not known", "{{stars:odd}}": "unknown format", "{{today:year}}": "unknown format", "{{release}}": "not known"} {
+		if _, err := substitute(text, values, allowed, texts); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", text, err)
 		}
 	}
@@ -127,7 +131,8 @@ func redAt(t *testing.T, data []byte) int {
 func TestImageFollowsNumbers(t *testing.T) {
 	dir := filepath.Dir(write(t, "og.svg", testTemplate))
 	f := imageFixture(t, &imagesConfig{Dir: dir})
-	f.runAll()
+	pictures := f.sources[slices.IndexFunc(f.sources, func(s *source) bool { return s.kind == "images" })]
+	f.collect(t.Context(), pictures)
 	if res := f.image("/icons/og.png"); res.Code != http.StatusNotFound {
 		t.Errorf("rendered before the numbers are known: %d", res.Code)
 	}
@@ -138,7 +143,7 @@ func TestImageFollowsNumbers(t *testing.T) {
 		t.Fatalf("%d %v, red at %d", first.Code, first.Header(), at)
 	}
 	f.st.Projects["icons"].Repo.Stars = 1234567
-	f.collect(t.Context(), f.sources[0])
+	f.collect(t.Context(), pictures)
 	if moved := redAt(t, f.image("/icons/og.png").Body.Bytes()); moved < at+30 {
 		t.Errorf("the neighbour did not move: %d then %d", at, moved)
 	}
@@ -154,8 +159,8 @@ func TestImageFollowsNumbers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "og.svg"), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.collect(t.Context(), f.sources[0])
-	if res := f.image("/icons/og.png"); res.Code != http.StatusOK || f.sources[0].ok {
+	f.collect(t.Context(), pictures)
+	if res := f.image("/icons/og.png"); res.Code != http.StatusOK || pictures.ok {
 		t.Error("a broken template must keep the last picture and be reported")
 	}
 }
@@ -184,7 +189,7 @@ func TestImagesFromRepository(t *testing.T) {
 		t.Fatalf("%d after %d reads", res.Code, reads)
 	}
 	f.reload()
-	f.collect(t.Context(), f.sources[0])
+	f.collect(t.Context(), f.sources[slices.IndexFunc(f.sources, func(s *source) bool { return s.kind == "images" })])
 	if res := f.image("/icons/og.png"); res.Code != http.StatusOK {
 		t.Error("a restart must work without the repository")
 	}
@@ -203,5 +208,33 @@ func TestEmbeddedImageIsAllowed(t *testing.T) {
 	}
 	if err := root.check(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestPictureFollowsDateAndRelease(t *testing.T) {
+	const template = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" aria-label="{{today:weekday}} {{today:day}} {{release:major}}"><text y="40">{{release}}</text></svg>`
+	f := imageFixture(t, &imagesConfig{Dir: filepath.Dir(write(t, "icon.svg", template))})
+	f.answer("/gh/repos/acme/chrome/releases", `[{"tag_name":"161.0.1","prerelease":true,"assets":[]},{"tag_name":"v160.0.2","assets":[]}]`)
+	f.answer("/gh/repos/acme/chrome/releases/latest", `{"tag_name":"v160.0.2"}`)
+	p := f.cfg.Projects[0]
+	p.GitHub = "acme/chrome"
+	if err := f.runReleases(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	texts := f.texts(p)
+	if texts["release"] != "v160.0.2" || texts["release:major"] != "160" {
+		t.Errorf("%v", texts)
+	}
+	if err := f.runImages(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.images.get("icons/icon")
+	now := f.now()
+	f.now = func() time.Time { return now.AddDate(0, 0, 1) }
+	if err := f.runImages(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := f.images.get("icons/icon"); before.key == "" || after.key == before.key {
+		t.Error("the picture must be drawn again on the next day")
 	}
 }

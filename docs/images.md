@@ -34,6 +34,17 @@ The names are the fields of [`public`](public-json.md), so a template can never 
 
 `data-if="stars"` removes an element while the number is zero or not known. Without it the picture waits until every number is known.
 
+## Date and version
+
+These need no setting, so an icon can be a calendar page or show the current version:
+
+| Placeholder | Example |
+|---|---|
+| `{{today:day}}`, `{{today:weekday}}`, `{{today:month}}` | 26, Sat, Dec |
+| `{{release}}`, `{{release:major}}` | v2.4.1, 2 |
+
+`release` is the tag of the latest release on GitHub, read every hour. The day changes at midnight in the time zone of the `TZ` variable, UTC by default. Pictures are checked every five minutes.
+
 ## Layout
 
 Inside one `<text>` everything flows by itself:

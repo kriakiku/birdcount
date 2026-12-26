@@ -88,6 +88,8 @@ func (c *collector) runImages(ctx context.Context, p projectConfig) error {
 	templates := map[string][]byte{}
 	fonts := []string{"--sans-serif-family", "Inter", "--font-family", "Inter"}
 	stamp := sha256.New()
+	var errs []error
+	hasCard := false
 	for i, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) && i == 0 && p.Images.Repo != "" {
@@ -106,6 +108,17 @@ func (c *collector) runImages(ctx context.Context, p projectConfig) error {
 				}
 				fonts = append(fonts, "--use-font-file", path)
 				_, _ = fmt.Fprintln(stamp, path, info.Size(), info.ModTime().UnixNano())
+			case entry.Name() == cardFile:
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				hasCard = true
+				if next, err := parseCard(data); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", cardFile, err))
+				} else {
+					c.cards[p.Name] = next
+				}
 			case imageNameRE.MatchString(entry.Name()):
 				data, err := os.ReadFile(path)
 				if err != nil {
@@ -118,13 +131,15 @@ func (c *collector) runImages(ctx context.Context, p projectConfig) error {
 			}
 		}
 	}
-	values := c.publicCounts(p)
-	if err := json.NewEncoder(stamp).Encode(values); err != nil {
+	if !hasCard {
+		delete(c.cards, p.Name)
+	}
+	values, texts := c.publicCounts(p), c.texts(p)
+	if err := json.NewEncoder(stamp).Encode([]any{values, texts}); err != nil {
 		return err
 	}
 	base := stamp.Sum(nil)
 
-	var errs []error
 	names := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(templates)) {
 		full := p.Name + "/" + name
@@ -134,7 +149,7 @@ func (c *collector) runImages(ctx context.Context, p projectConfig) error {
 		if known, ok := c.images.get(full); ok && known.key == key {
 			continue
 		}
-		svg, png, err := renderImage(ctx, filepath.Dir(c.cfg.State), templates[name], values, p.Public, fonts)
+		svg, png, err := renderImage(ctx, filepath.Dir(c.cfg.State), templates[name], values, p.Public, texts, fonts)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s.svg: %w", name, err))
 			continue
@@ -145,12 +160,12 @@ func (c *collector) runImages(ctx context.Context, p projectConfig) error {
 	return errors.Join(errs...)
 }
 
-func renderImage(ctx context.Context, work string, template []byte, values map[string]int64, allowed map[string]string, fonts []string) (svg, png []byte, err error) {
+func renderImage(ctx context.Context, work string, template []byte, values map[string]int64, allowed, texts map[string]string, fonts []string) (svg, png []byte, err error) {
 	root, err := parseSVG(template)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := root.fill(values, allowed); err != nil {
+	if err := root.fill(values, allowed, texts); err != nil {
 		return nil, nil, err
 	}
 	if err := root.check(); err != nil {
@@ -244,7 +259,7 @@ func (c *collector) runImageFiles(ctx context.Context, p projectConfig) error {
 	}
 	wanted := map[string]string{}
 	for _, f := range listing {
-		if f.Type != "file" || !imageNameRE.MatchString(f.Name) && !fontNameRE.MatchString(f.Name) {
+		if f.Type != "file" || f.Name != cardFile && !imageNameRE.MatchString(f.Name) && !fontNameRE.MatchString(f.Name) {
 			continue
 		}
 		if f.Size > fileMax || len(wanted) == filesMax {

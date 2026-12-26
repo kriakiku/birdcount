@@ -1,0 +1,6 @@
+title: Birdcount
+description: Usage numbers of your open source projects, from Cloudflare to GitHub, in Grafana and live images
+accent:
+  light: "#c93d1c"
+  dark: "#ff6b4a"
+glow: ["#fb7185", "#22d3ee"]

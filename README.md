@@ -13,7 +13,7 @@ Know how much your open source is used
 [![Release](https://img.shields.io/github/v/release/kriakiku/birdcount?color=ff6b4a)](https://github.com/kriakiku/birdcount/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff6b4a)](LICENSE)
 
-[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Metrics](docs/metrics.md) · [Public JSON](docs/public-json.md) · [Links](docs/links.md) · [Images](docs/images.md) · [Deployment](docs/deployment.md)
+[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Metrics](docs/metrics.md) · [Public JSON](docs/public-json.md) · [Links](docs/links.md) · [Images](docs/images.md) · [Project cards](docs/projects.md) · [Deployment](docs/deployment.md)
 
 </div>
 
@@ -145,6 +145,7 @@ birdcount serves it as `/icons/og.png` and `/icons/og.svg` and moves the neighbo
 - [Public JSON](docs/public-json.md): publishing totals
 - [Links](docs/links.md): counted redirects and tracking parameters
 - [Images](docs/images.md): social cards and banners from SVG templates
+- [Project cards](docs/projects.md): "my other projects" for your websites
 - [Deployment](docs/deployment.md): reverse proxy, several servers, backups, moving an older counter
 - [How it counts](docs/how-it-counts.md): windows, gaps and the limits of each source
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)

@@ -26,6 +26,7 @@ type source struct {
 type page struct {
 	metrics []byte
 	public  map[string][]byte
+	cards   []byte
 }
 
 type collector struct {
@@ -39,21 +40,16 @@ type collector struct {
 	clicks    clicks
 	links     *source
 	images    imageStore
+	cards     map[string]*card
 	page      atomic.Pointer[page]
 }
 
 func newCollector(cfg *config, st *state, api *client) *collector {
-	c := &collector{cfg: cfg, st: st, api: api, now: time.Now, retention: map[string]time.Duration{}}
+	c := &collector{cfg: cfg, st: st, api: api, now: time.Now, retention: map[string]time.Duration{}, cards: map[string]*card{}}
 	add := func(kind, name string, every time.Duration, run func(context.Context) error) {
 		c.sources = append(c.sources, &source{kind: kind, name: name, every: every, run: run})
 	}
 	for _, p := range cfg.Projects {
-		if p.Images != nil {
-			add("images", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runImages(ctx, p) })
-			if p.Images.Repo != "" {
-				add("image_files", p.Name, time.Hour, func(ctx context.Context) error { return c.runImageFiles(ctx, p) })
-			}
-		}
 		if p.Cloudflare != nil {
 			add("cloudflare", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runCloudflare(ctx, p) })
 		}
@@ -75,6 +71,12 @@ func newCollector(cfg *config, st *state, api *client) *collector {
 		}
 		if p.Docker != "" {
 			add("docker", p.Name, time.Hour, func(ctx context.Context) error { return c.runDocker(ctx, p) })
+		}
+		if p.Images != nil {
+			if p.Images.Repo != "" {
+				add("image_files", p.Name, time.Hour, func(ctx context.Context) error { return c.runImageFiles(ctx, p) })
+			}
+			add("images", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runImages(ctx, p) })
 		}
 	}
 	for _, s := range cfg.Sponsors {
@@ -144,7 +146,7 @@ func (c *collector) collect(ctx context.Context, s *source) {
 }
 
 func (c *collector) publish() {
-	next := &page{metrics: c.renderMetrics(), public: map[string][]byte{}}
+	next := &page{metrics: c.renderMetrics(), public: map[string][]byte{}, cards: c.renderCards()}
 	for _, p := range c.cfg.Projects {
 		if len(p.Public) > 0 {
 			next.public[p.Name] = c.renderPublic(p)
@@ -167,6 +169,7 @@ func (c *collector) publicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{project}/go/{name}", c.follow)
 	mux.HandleFunc("GET /{project}/{file}", c.serveImage)
+	mux.HandleFunc("GET /projects.json", c.serveCards)
 	mux.HandleFunc("GET /{project}/stats.json", func(w http.ResponseWriter, r *http.Request) {
 		body, ok := c.page.Load().public[r.PathValue("project")]
 		if !ok {

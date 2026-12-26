@@ -25,9 +25,12 @@ func (c *collector) runRepo(ctx context.Context, p projectConfig) error {
 func (c *collector) runReleases(ctx context.Context, p projectConfig) error {
 	const size = 100
 	found := map[string]int64{}
+	stable := false
 	for number := 1; ; number++ {
 		var releases []struct {
-			Assets []struct {
+			Draft      bool `json:"draft"`
+			Prerelease bool `json:"prerelease"`
+			Assets     []struct {
 				ID        int64  `json:"id"`
 				Name      string `json:"name"`
 				Downloads int64  `json:"download_count"`
@@ -38,6 +41,7 @@ func (c *collector) runReleases(ctx context.Context, p projectConfig) error {
 			return err
 		}
 		for _, r := range releases {
+			stable = stable || !r.Draft && !r.Prerelease
 			for _, a := range r.Assets {
 				if !sideFile(a.Name) {
 					found[strconv.FormatInt(a.ID, 10)] = a.Downloads
@@ -55,6 +59,15 @@ func (c *collector) runReleases(ctx context.Context, p projectConfig) error {
 	for id, count := range found {
 		ps.Releases[id] = max(ps.Releases[id], count)
 	}
+	var latest struct {
+		Tag string `json:"tag_name"`
+	}
+	if stable {
+		if err := c.api.get(ctx, c.api.github+"/repos/"+p.GitHub+"/releases/latest", c.cfg.github(p.GitHubTokenFile), &latest); err != nil {
+			return err
+		}
+	}
+	ps.Latest = latest.Tag
 	return nil
 }
 

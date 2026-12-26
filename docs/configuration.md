@@ -51,7 +51,7 @@ History belongs to `name`. Rename a project and it starts from zero.
 | `cloudflare.base`, `origin.base` | Number added to the total, to [carry over an older counter](deployment.md#moving-an-older-counter). |
 | `public` | Fields of the [public JSON](public-json.md). |
 | `links` | Counted redirects, see below. |
-| `images.repo` | Directory with [image templates](images.md) in the repository set as `github`, for example `.birdcount`. |
+| `images.repo` | Directory with [image templates](images.md) in the repository set as `github`, for example `.birdcount`. A `project.yaml` there adds a [project card](projects.md). |
 | `images.dir` | Local directory with image templates, relative to the configuration file. Wins over `images.repo`. |
 
 ## `sponsors`
