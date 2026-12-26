@@ -86,7 +86,7 @@ func run(cfg *config) error {
 		_ = s.Shutdown(stopCtx)
 		release()
 	}
-	return err
+	return errors.Join(err, c.finish(context.Background()))
 }
 
 func serve(addr string, h http.Handler, failed chan<- error) *http.Server {

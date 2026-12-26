@@ -1,0 +1,8 @@
+scrape_configs:
+  - job_name: birdcount
+    scrape_interval: 1m
+    static_configs:
+      - targets: ["birdcount:9100"]
+
+rule_files:
+  - alerts.yml

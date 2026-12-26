@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -257,11 +258,15 @@ func TestGitHub(t *testing.T) {
 	assets := `[{"assets":[{"id":1,"name":"icons-linux","download_count":%d},{"id":2,"name":"SHA256SUMS","download_count":9},{"id":3,"name":"icons-linux.sigstore.json","download_count":9}]}]`
 	downloads := 7
 	f.mux.HandleFunc("/gh/repos/acme/icons/releases", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, assets, downloads) })
-	views := `{"count":5,"uniques":4,"views":[{"timestamp":"2026-12-24T00:00:00Z","count":3},{"timestamp":"2026-12-25T00:00:00Z","count":2}]}`
+	views := `{"count":5,"uniques":4,"views":[{"timestamp":"2026-12-24T00:00:00Z","count":3},{"timestamp":"2026-12-25T00:00:00Z","count":2,"uniques":2},{"timestamp":"2026-12-26T00:00:00Z","count":0,"uniques":0}]}`
 	f.mux.HandleFunc("/gh/repos/acme/icons/traffic/views", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, views) })
 	f.answer("/gh/repos/acme/icons/traffic/clones", `{"count":1,"uniques":1,"clones":[{"timestamp":"2026-12-25T00:00:00Z","count":1}]}`)
 	f.answer("/gh/repos/acme/icons/traffic/popular/referrers", `[{"referrer":"a\"b","count":6,"uniques":5}]`)
+	f.answer("/gh/repos/acme/icons/traffic/popular/paths", `[{"path":"/acme/icons","count":8,"uniques":7},{"path":"/acme/icons/blob/main/docs/API.md","count":3,"uniques":2}]`)
 	f.runAll()
+	f.wantMetric(`birdcount_github_view_uniques_1d{project="icons"} 2`)
+	f.wantMetric(`birdcount_github_path_views_14d{project="icons",path="/"} 8`)
+	f.wantMetric(`birdcount_github_path_uniques_14d{project="icons",path="/blob/main/docs/API.md"} 2`)
 	f.wantMetric(`birdcount_github_stars{project="icons"} 195`)
 	f.wantMetric(`birdcount_downloads_total{project="icons",from="github_releases"} 7`)
 	f.wantMetric(`birdcount_github_views_total{project="icons"} 5`)
@@ -362,7 +367,7 @@ func TestSponsors(t *testing.T) {
 		default:
 			owner = `{"NEW_SPONSORSHIP":{"totalCount":4},"CANCELLED_SPONSORSHIP":{"totalCount":1},"TIER_CHANGE":{"totalCount":0},"REFUND":{"totalCount":0}}`
 		}
-		_, _ = io.WriteString(w, `{"data":{"repositoryOwner":`+owner+`}}`)
+		_, _ = io.WriteString(w, `{"data":{"repositoryOwner":{"hasSponsorsListing":true,`+owner[1:]+`}}`)
 	})
 	denied = true
 	f.runAll()
@@ -375,6 +380,15 @@ func TestSponsors(t *testing.T) {
 	f.wantMetric(`birdcount_sponsors_monthly_income_usd{account="acme"} 12.5`)
 	f.wantMetric(`birdcount_sponsors_lifetime_usd{account="acme"} 50`)
 	f.wantMetric(`birdcount_sponsor_events_total{account="acme",event="new_sponsorship"} 4`)
+}
+
+func TestAccountWithoutSponsorsProfile(t *testing.T) {
+	f := newFixture(t, &config{GitHubToken: "gh", Sponsors: []sponsorConfig{{Name: "acme", GitHub: "acme"}}})
+	f.answer("/gh/graphql", `{"data":{"repositoryOwner":{"hasSponsorsListing":false,"sponsorshipsAsMaintainer":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}`)
+	f.runAll()
+	f.wantMetric(`birdcount_source_up{source="sponsors",name="acme"} 0`)
+	f.wantNoMetric("birdcount_sponsors{")
+	f.wantNoMetric("birdcount_sponsor_events_total")
 }
 
 func TestHandlersAreSeparate(t *testing.T) {
@@ -406,4 +420,62 @@ func TestDamagedStateStopsTheStart(t *testing.T) {
 			t.Errorf("%q was accepted", content)
 		}
 	}
+}
+
+func TestFailedSaveFreezesMetrics(t *testing.T) {
+	f := newFixture(t, &config{Projects: []projectConfig{{Name: "icons", Docker: "acme/icons"}}})
+	pulls := 5
+	f.mux.HandleFunc("/docker/v2/repositories/acme/icons/", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, `{"pull_count":%d}`, pulls) })
+	f.runAll()
+	dir := filepath.Dir(f.cfg.State)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	pulls = 9
+	f.runAll()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.wantMetric(`birdcount_downloads_total{project="icons",from="docker"} 5`)
+	f.runAll()
+	f.wantMetric(`birdcount_downloads_total{project="icons",from="docker"} 9`)
+}
+
+func TestTrafficSurvivesMissingDetails(t *testing.T) {
+	f := newFixture(t, &config{GitHubToken: "gh", Projects: []projectConfig{{Name: "icons", GitHub: "acme/icons"}}})
+	f.answer("/gh/repos/acme/icons/traffic/views", `{"views":[{"timestamp":"2026-12-25T00:00:00Z","count":4}]}`)
+	f.answer("/gh/repos/acme/icons/traffic/clones", `{}`)
+	f.runAll()
+	f.wantMetric(`birdcount_github_views_total{project="icons"} 4`)
+	f.wantMetric(`birdcount_source_up{source="github_traffic",name="icons"} 0`)
+}
+
+func TestOriginRejectsPartialAnswer(t *testing.T) {
+	cfg := cdnConfig()
+	cfg.Projects[0].Cloudflare = nil
+	f := newFixture(t, cfg)
+	f.answer("/prom/api/v1/query", `{"isPartial":true,"data":{"resultType":"vector","result":[{"value":[1,"1"]}]}}`)
+	f.runAll()
+	if got := f.st.Projects["icons"].Origin; got.Requests != 0 || !got.Until.Equal(cfg.Projects[0].Origin.Since) {
+		t.Errorf("counted: %+v", got)
+	}
+}
+
+func TestClicksDoNotWaitForAllSources(t *testing.T) {
+	f := newFixture(t, &config{
+		PublicListen: ":0",
+		Projects:     []projectConfig{{Name: "a", Docker: "acme/a"}, {Name: "b", Docker: "acme/b"}},
+		Links:        []linkConfig{{Name: "go", URL: "https://a.test"}},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	f.mux.HandleFunc("/docker/v2/repositories/acme/a/", func(w http.ResponseWriter, _ *http.Request) {
+		f.click(http.MethodGet, "/go/go", browser)
+		f.at = f.at.Add(2 * time.Minute)
+		_, _ = io.WriteString(w, `{"pull_count":1}`)
+	})
+	f.mux.HandleFunc("/docker/v2/repositories/acme/b/", func(w http.ResponseWriter, _ *http.Request) {
+		f.wantMetric(`birdcount_link_clicks_total{link="go",client="browser"} 1`)
+		cancel()
+	})
+	f.loop(ctx)
 }

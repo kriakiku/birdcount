@@ -1,0 +1,16 @@
+groups:
+  - name: birdcount
+    rules:
+      - alert: BirdcountSourceFailing
+        expr: birdcount_source_up == 0
+        for: 6h
+        annotations:
+          summary: "{{ $labels.source }} of {{ $labels.name }} fails"
+      - alert: BirdcountStateNotSaved
+        expr: time() - birdcount_state_saved_timestamp_seconds > 7200
+        annotations:
+          summary: The state file is not written, metrics are frozen
+      - alert: BirdcountFallsBehind
+        expr: time() - birdcount_counted_until_timestamp_seconds > 21600
+        annotations:
+          summary: "{{ $labels.source }} of {{ $labels.project }} is not counted for 6 hours"

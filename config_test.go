@@ -149,6 +149,9 @@ func TestConfigErrors(t *testing.T) {
 		"query":            {"projects: [{name: a, origin: {url: 'http://x', query: up}}]", nil, "$window"},
 		"private value":    {"public_listen: ':1'\nprojects: [{name: a, npm: a, public: {income: monthly_income}}]", nil, "unknown value"},
 		"public address":   {"projects: [{name: a, npm: a, public: {n: npm_downloads}}]", nil, "public_listen"},
+		"empty listen":     {minimal, []string{"BIRDCOUNT_LISTEN="}, "listen"},
+		"origin password":  {"projects: [{name: a, origin: {url: 'http://u:hush#x@h', query: 'x[$window]'}}]", nil, "origin.url"},
+		"public source":    {"public_listen: ':1'\nprojects: [{name: a, npm: a, public: {n: served}}]", nil, "no source"},
 		"sponsor token":    {"sponsors: [{name: a, github: a}]", nil, "no token"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -174,5 +177,22 @@ func TestSecretFileIsReadEachTime(t *testing.T) {
 	}
 	if got, _ := s.read(); got != "two" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestVariablesWithSharedAnchor(t *testing.T) {
+	file := "cloudflare_token_file: /t\nprojects:\n  - {name: a, cloudflare: &cf {zone: " + testZone + ", paths: [/a/]}}\n  - {name: b, cloudflare: *cf}\n"
+	cfg, err := loadConfig(write(t, "c.yaml", file), []string{"BIRDCOUNT_PROJECTS__1__CLOUDFLARE__PATHS__0=/b/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := cfg.Projects[0].Cloudflare.Paths[0], cfg.Projects[1].Cloudflare.Paths[0]; a != "/a/" || b != "/b/" {
+		t.Errorf("got %s and %s", a, b)
+	}
+}
+
+func TestCommentedOutFile(t *testing.T) {
+	if _, err := loadConfig(write(t, "c.yaml", "# listen: x\n\n  # more\n"), envConfig); err != nil {
+		t.Error(err)
 	}
 }

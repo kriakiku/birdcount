@@ -42,7 +42,8 @@ func (c *collector) originWindow(ctx context.Context, o *originConfig, w window)
 		"time":  {strconv.FormatInt(w.to.Unix(), 10)},
 	}
 	var out struct {
-		Data struct {
+		Partial bool `json:"isPartial"`
+		Data    struct {
 			Type   string          `json:"resultType"`
 			Result json.RawMessage `json:"result"`
 		} `json:"data"`
@@ -50,6 +51,9 @@ func (c *collector) originWindow(ctx context.Context, o *originConfig, w window)
 	address := strings.TrimRight(o.URL, "/") + "/api/v1/query?" + params.Encode()
 	if err := c.api.get(ctx, address, secret{file: o.TokenFile}, &out); err != nil {
 		return 0, err
+	}
+	if out.Partial {
+		return 0, errors.New("the answer is partial")
 	}
 	if out.Data.Type != "vector" {
 		return 0, fmt.Errorf("the query returned a %s, not a vector", out.Data.Type)

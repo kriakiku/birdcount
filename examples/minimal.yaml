@@ -1,0 +1,4 @@
+projects:
+  - name: icons
+    github: acme/icons
+    npm: "@acme/icons"

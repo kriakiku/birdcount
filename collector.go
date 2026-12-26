@@ -36,6 +36,8 @@ type collector struct {
 	sources   []*source
 	retention map[string]time.Duration
 	saved     time.Time
+	clicks    clicks
+	links     *source
 	page      atomic.Pointer[page]
 }
 
@@ -73,15 +75,28 @@ func newCollector(cfg *config, st *state, api *client) *collector {
 		add("sponsors_income", s.Name, time.Hour, func(ctx context.Context) error { return c.runIncome(ctx, s) })
 		add("sponsors_events", s.Name, time.Hour, func(ctx context.Context) error { return c.runEvents(ctx, s) })
 	}
+	if len(cfg.Links) > 0 {
+		c.links = &source{kind: "links", name: "all", every: time.Minute, run: c.runLinks}
+		c.sources = append(c.sources, c.links)
+	}
 	return c
+}
+
+func (c *collector) finish(ctx context.Context) error {
+	if err := c.runLinks(ctx); err != nil {
+		return err
+	}
+	return c.st.save(c.cfg.State)
 }
 
 func (c *collector) loop(ctx context.Context) {
 	for {
 		wake := c.now().Add(time.Hour)
 		for _, s := range c.sources {
-			if !s.next.After(c.now()) {
-				c.collect(ctx, s)
+			for _, due := range []*source{c.links, s} {
+				if due != nil && !due.next.After(c.now()) {
+					c.collect(ctx, due)
+				}
 			}
 			if ctx.Err() != nil {
 				return
@@ -114,10 +129,10 @@ func (c *collector) collect(ctx context.Context, s *source) {
 		}
 	}
 	if err := c.st.save(c.cfg.State); err != nil {
-		slog.Error("state is not saved", "error", err)
-	} else {
-		c.saved = now
+		slog.Error("state is not saved, metrics are frozen", "error", err)
+		return
 	}
+	c.saved = now
 	c.publish()
 }
 
@@ -143,6 +158,7 @@ func (c *collector) internalHandler() http.Handler {
 
 func (c *collector) publicHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /go/{name}", c.follow)
 	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) {
 		file := r.PathValue("file")
 		name, isJSON := strings.CutSuffix(file, ".json")

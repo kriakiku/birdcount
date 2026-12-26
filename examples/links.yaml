@@ -1,0 +1,9 @@
+public_listen: ":9101"
+
+links:
+  - name: sponsor
+    url: https://github.com/sponsors/acme
+    params:
+      metadata_campaign: icons
+    count:
+      metadata_source: [readme, site, docs]

@@ -16,6 +16,12 @@ type state struct {
 	Version  int                      `json:"version"`
 	Projects map[string]*projectState `json:"projects"`
 	Sponsors map[string]*sponsorState `json:"sponsors"`
+	Links    map[string]*linkState    `json:"links"`
+}
+
+type linkState struct {
+	Clicks map[string]int64            `json:"clicks"`
+	Params map[string]map[string]int64 `json:"params"`
 }
 
 type projectState struct {
@@ -49,15 +55,24 @@ type repoState struct {
 }
 
 type trafficState struct {
-	Views        ledger     `json:"views"`
-	Clones       ledger     `json:"clones"`
-	ViewUniques  int64      `json:"view_uniques"`
-	CloneUniques int64      `json:"clone_uniques"`
-	Referrers    []referrer `json:"referrers"`
+	Views           ledger        `json:"views"`
+	Clones          ledger        `json:"clones"`
+	ViewUniques     int64         `json:"view_uniques"`
+	CloneUniques    int64         `json:"clone_uniques"`
+	ViewUniquesDay  int64         `json:"view_uniques_day"`
+	CloneUniquesDay int64         `json:"clone_uniques_day"`
+	Referrers       []referrer    `json:"referrers"`
+	Paths           []popularPath `json:"paths"`
 }
 
 type referrer struct {
 	Name    string `json:"referrer"`
+	Count   int64  `json:"count"`
+	Uniques int64  `json:"uniques"`
+}
+
+type popularPath struct {
+	Path    string `json:"path"`
 	Count   int64  `json:"count"`
 	Uniques int64  `json:"uniques"`
 }
@@ -128,6 +143,13 @@ func (s *state) sponsor(name string) *sponsorState {
 	return s.Sponsors[name]
 }
 
+func (s *state) link(name string) *linkState {
+	if s.Links[name] == nil {
+		s.Links[name] = &linkState{Clicks: map[string]int64{}, Params: map[string]map[string]int64{}}
+	}
+	return s.Links[name]
+}
+
 func loadState(path string) (*state, error) {
 	st := &state{Version: stateVersion}
 	data, err := os.ReadFile(path)
@@ -148,6 +170,9 @@ func loadState(path string) (*state, error) {
 	}
 	if st.Sponsors == nil {
 		st.Sponsors = map[string]*sponsorState{}
+	}
+	if st.Links == nil {
+		st.Links = map[string]*linkState{}
 	}
 	return st, nil
 }

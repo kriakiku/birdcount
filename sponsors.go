@@ -10,7 +10,7 @@ import (
 var sponsorEvents = []string{"NEW_SPONSORSHIP", "CANCELLED_SPONSORSHIP", "TIER_CHANGE", "REFUND"}
 
 func (c *collector) sponsorable(ctx context.Context, s sponsorConfig, fields string, after *string, into any) error {
-	query := `query($login:String!,$after:String){repositoryOwner(login:$login){... on Sponsorable{` + fields + `}}}`
+	query := `query($login:String!,$after:String){repositoryOwner(login:$login){... on Sponsorable{hasSponsorsListing ` + fields + `}}}`
 	if after == nil {
 		query = strings.ReplaceAll(strings.ReplaceAll(query, ",$after:String", ""), ",after:$after", "")
 	}
@@ -26,6 +26,15 @@ func (c *collector) sponsorable(ctx context.Context, s sponsorConfig, fields str
 	}
 	if len(out.Owner) == 0 || string(out.Owner) == "null" {
 		return fmt.Errorf("%s is not found", s.GitHub)
+	}
+	var listing struct {
+		Active bool `json:"hasSponsorsListing"`
+	}
+	if err := json.Unmarshal(out.Owner, &listing); err != nil {
+		return err
+	}
+	if !listing.Active {
+		return fmt.Errorf("%s has no GitHub Sponsors profile", s.GitHub)
 	}
 	return json.Unmarshal(out.Owner, into)
 }
@@ -109,11 +118,19 @@ func (c *collector) runEvents(ctx context.Context, s sponsorConfig) error {
 	for _, event := range sponsorEvents {
 		fmt.Fprintf(&fields, "%s:sponsorsActivities(first:1,period:ALL,actions:[%s],includePrivate:true){totalCount} ", event, event)
 	}
-	var out map[string]struct {
-		Total int64 `json:"totalCount"`
-	}
-	if err := c.sponsorable(ctx, s, fields.String(), nil, &out); err != nil {
+	var raw map[string]json.RawMessage
+	if err := c.sponsorable(ctx, s, fields.String(), nil, &raw); err != nil {
 		return err
+	}
+	totals := map[string]int64{}
+	for _, event := range sponsorEvents {
+		var activity struct {
+			Total int64 `json:"totalCount"`
+		}
+		if err := json.Unmarshal(raw[event], &activity); err != nil {
+			return fmt.Errorf("%s: %w", event, err)
+		}
+		totals[event] = activity.Total
 	}
 	st := c.st.sponsor(s.Name)
 	if st.Events == nil {
@@ -121,7 +138,7 @@ func (c *collector) runEvents(ctx context.Context, s sponsorConfig) error {
 	}
 	for _, event := range sponsorEvents {
 		key := strings.ToLower(event)
-		st.Events[key] = max(st.Events[key], out[event].Total)
+		st.Events[key] = max(st.Events[key], totals[event])
 	}
 	return nil
 }

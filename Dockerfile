@@ -12,7 +12,7 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/birdcount /birdcount
 COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
-ENV BIRDCOUNT_STATE=/data/state.json
+WORKDIR /data
 VOLUME /data
 EXPOSE 9100 9101
 ENTRYPOINT ["/birdcount"]

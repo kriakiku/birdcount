@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -26,6 +27,15 @@ type config struct {
 	CloudflareTokenFile string          `yaml:"cloudflare_token_file"`
 	Projects            []projectConfig `yaml:"projects"`
 	Sponsors            []sponsorConfig `yaml:"sponsors"`
+	Links               []linkConfig    `yaml:"links"`
+}
+
+type linkConfig struct {
+	Name   string              `yaml:"name"`
+	URL    string              `yaml:"url"`
+	Params map[string]string   `yaml:"params"`
+	Pass   []string            `yaml:"pass"`
+	Count  map[string][]string `yaml:"count"`
 }
 
 type projectConfig struct {
@@ -103,7 +113,7 @@ func loadConfig(path string, environ []string) (*config, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(strings.TrimSpace(string(data))) > 0 {
+		if hasContent(data) {
 			var doc yaml.Node
 			if err := yaml.Load(data, &doc); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
@@ -111,7 +121,7 @@ func loadConfig(path string, environ []string) (*config, error) {
 			if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 				return nil, fmt.Errorf("%s: the top level must be a mapping", path)
 			}
-			root = doc.Content[0]
+			root = expand(doc.Content[0])
 			if err := decode(root, &config{}); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
@@ -130,6 +140,39 @@ func loadConfig(path string, environ []string) (*config, error) {
 		return nil, fmt.Errorf("configuration with %s* variables: %w", envPrefix, err)
 	}
 	return cfg, cfg.validate()
+}
+
+func hasContent(data []byte) bool {
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
+			return true
+		}
+	}
+	return false
+}
+
+func expand(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode {
+		return expand(node.Alias)
+	}
+	out := *node
+	out.Anchor, out.Content = "", make([]*yaml.Node, len(node.Content))
+	for i, item := range node.Content {
+		out.Content[i] = expand(item)
+	}
+	return &out
+}
+
+func envPath(name string) []string {
+	path := strings.Split(name, "__")
+	for i, level := range path {
+		lower := strings.ToLower(level)
+		isParam := i > 0 && (path[i-1] == "params" || path[i-1] == "count")
+		if !isParam || level == strings.ToUpper(level) {
+			path[i] = lower
+		}
+	}
+	return path
 }
 
 func decode(root *yaml.Node, into *config) error {
@@ -153,7 +196,7 @@ func applyEnv(root *yaml.Node, environ []string) error {
 		if !ok {
 			continue
 		}
-		path := strings.Split(strings.ToLower(rest), "__")
+		path := envPath(rest)
 		if slices.Contains(path, "") {
 			return fmt.Errorf("%s: empty level in the name", name)
 		}
@@ -245,8 +288,39 @@ var (
 	zoneRE   = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	hostRE   = regexp.MustCompile(`^[a-z0-9.-]+$`)
 	pathRE   = regexp.MustCompile(`^/[^%"\\\s]*$`)
+	paramRE  = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	fieldRE  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
+
+func plainURL(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return false
+	}
+	_, err = url.ParseQuery(u.RawQuery)
+	return err == nil
+}
+
+func (c *config) hasSource(p projectConfig, value string) bool {
+	switch value {
+	case "served":
+		return p.Cloudflare != nil || p.Origin != nil
+	case "from_cache":
+		return p.Cloudflare != nil
+	case "from_servers":
+		return p.Origin != nil
+	case "views", "clones":
+		return p.GitHub != "" && c.github(p.GitHubTokenFile).set()
+	case "npm_downloads":
+		return p.NPM != ""
+	case "crates_downloads":
+		return p.Crates != ""
+	case "docker_pulls":
+		return p.Docker != ""
+	default:
+		return p.GitHub != ""
+	}
+}
 
 func (c *config) validate() error {
 	var errs []error
@@ -257,8 +331,11 @@ func (c *config) validate() error {
 		}
 	}
 
-	if len(c.Projects)+len(c.Sponsors) == 0 {
-		fail("nothing to count: add projects or sponsors")
+	if len(c.Projects)+len(c.Sponsors)+len(c.Links) == 0 {
+		fail("nothing to count: add projects, sponsors or links")
+	}
+	if c.Listen == "" {
+		fail("listen: must not be empty")
 	}
 	if c.GitHubToken != "" && c.GitHubTokenFile != "" {
 		fail("set only one of github_token and github_token_file")
@@ -305,8 +382,8 @@ func (c *config) validate() error {
 			}
 		}
 		if o := p.Origin; o != nil {
-			if !strings.HasPrefix(o.URL, "http://") && !strings.HasPrefix(o.URL, "https://") {
-				fail("%s.origin.url: must be an http or https address", at)
+			if !plainURL(o.URL) {
+				fail("%s.origin.url: must be an http or https address without a password, use token_file", at)
 			}
 			if !strings.Contains(o.Query, "$window") {
 				fail("%s.origin.query: must contain $window", at)
@@ -324,6 +401,8 @@ func (c *config) validate() error {
 			}
 			if _, ok := publicValues[p.Public[field]]; !ok {
 				fail("%s.public.%s: unknown value %q, use one of %s", at, field, p.Public[field], strings.Join(slices.Sorted(maps.Keys(publicValues)), ", "))
+			} else if !c.hasSource(p, p.Public[field]) {
+				fail("%s.public.%s: the project has no source or no token for %s", at, field, p.Public[field])
 			}
 		}
 	}
@@ -343,6 +422,50 @@ func (c *config) validate() error {
 		if !c.github(s.TokenFile).set() {
 			fail("%s: no token, set token_file, github_token_file or %sGITHUB_TOKEN", at, envPrefix)
 		}
+	}
+	seen = map[string]bool{}
+	for i, l := range c.Links {
+		at := fmt.Sprintf("links[%d]", i)
+		if !nameRE.MatchString(l.Name) {
+			fail("%s.name: %q must use a-z, 0-9, - and _", at, l.Name)
+		}
+		if seen[l.Name] {
+			fail("%s.name: %q is used twice", at, l.Name)
+		}
+		seen[l.Name] = true
+		if !plainURL(l.URL) {
+			fail("%s.url: must be an http or https address", at)
+		}
+		for _, name := range slices.Sorted(maps.Keys(l.Params)) {
+			if !paramRE.MatchString(name) || !acceptable(name, l.Params[name]) {
+				fail("%s.params.%s: the name or the value is not valid", at, name)
+			}
+		}
+		for _, pattern := range l.Pass {
+			if !paramRE.MatchString(strings.TrimSuffix(pattern, "*")) {
+				fail("%s.pass: %q must be a name or a prefix with * at the end", at, pattern)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(l.Count)) {
+			if _, fixed := l.Params[name]; !fixed && !l.passes(name) {
+				fail("%s.count.%s: this parameter is never set, add it to params or pass", at, name)
+			}
+			known := map[string]bool{}
+			for _, value := range l.Count[name] {
+				switch {
+				case !acceptable(name, value):
+					fail("%s.count.%s: %q is not valid", at, name, value)
+				case value == valueOther || value == valueNone:
+					fail("%s.count.%s: %q is reserved", at, name, value)
+				case known[value]:
+					fail("%s.count.%s: %q is used twice", at, name, value)
+				}
+				known[value] = true
+			}
+		}
+	}
+	if len(c.Links) > 0 && c.PublicListen == "" {
+		fail("links: set public_listen as well")
 	}
 	return errors.Join(errs...)
 }

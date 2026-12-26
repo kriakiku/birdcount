@@ -1,6 +1,5 @@
 listen: ":9100"
 public_listen: ":9101"
-state: /data/state.json
 
 github_token_file: /run/secrets/github
 cloudflare_token_file: /run/secrets/cloudflare
@@ -22,6 +21,14 @@ projects:
       from_cache: from_cache
       from_servers: from_servers
       stars: stars
+
+links:
+  - name: sponsor
+    url: https://github.com/sponsors/acme
+    params:
+      metadata_campaign: icons
+    count:
+      metadata_source: [readme, site, docs]
 
 sponsors:
   - name: acme

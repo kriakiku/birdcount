@@ -76,6 +76,9 @@ func (c *collector) renderMetrics() []byte {
 			sponsorMetrics(e, s.Name, st)
 		}
 	}
+	for _, l := range c.cfg.Links {
+		linkMetrics(e, l, c.st.Links[l.Name])
+	}
 	var out bytes.Buffer
 	for _, name := range e.order {
 		out.Write(e.families[name].Bytes())
@@ -113,6 +116,12 @@ func (c *collector) projectMetrics(e *exposition, p projectConfig, st *projectSt
 		e.counter("birdcount_github_clones_total", "Clones of the repository.", t.Clones.total(), "project", p.Name)
 		e.gauge("birdcount_github_view_uniques_14d", "Unique visitors in the last 14 days.", float64(t.ViewUniques), "project", p.Name)
 		e.gauge("birdcount_github_clone_uniques_14d", "Unique cloners in the last 14 days.", float64(t.CloneUniques), "project", p.Name)
+		e.gauge("birdcount_github_view_uniques_1d", "Unique visitors on the last full day GitHub reports.", float64(t.ViewUniquesDay), "project", p.Name)
+		e.gauge("birdcount_github_clone_uniques_1d", "Unique cloners on the last full day GitHub reports.", float64(t.CloneUniquesDay), "project", p.Name)
+		for _, r := range t.Paths {
+			e.gauge("birdcount_github_path_views_14d", "Views by page in the last 14 days, top 10.", float64(r.Count), "project", p.Name, "path", r.Path)
+			e.gauge("birdcount_github_path_uniques_14d", "Unique visitors by page in the last 14 days, top 10.", float64(r.Uniques), "project", p.Name, "path", r.Path)
+		}
 		for _, r := range t.Referrers {
 			e.gauge("birdcount_github_referrer_views_14d", "Views by referrer in the last 14 days, top 10.", float64(r.Count), "project", p.Name, "referrer", r.Name)
 			e.gauge("birdcount_github_referrer_uniques_14d", "Unique visitors by referrer in the last 14 days, top 10.", float64(r.Uniques), "project", p.Name, "referrer", r.Name)

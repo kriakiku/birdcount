@@ -78,21 +78,31 @@ type trafficAnswer struct {
 }
 
 type trafficDay struct {
-	Day   time.Time `json:"timestamp"`
-	Count int64     `json:"count"`
+	Day     time.Time `json:"timestamp"`
+	Count   int64     `json:"count"`
+	Uniques int64     `json:"uniques"`
+}
+
+func lastFullDay(days []trafficDay, now time.Time) int64 {
+	today := now.UTC().Truncate(24 * time.Hour)
+	var last trafficDay
+	for _, d := range days {
+		if d.Day.Before(today) && d.Day.After(last.Day) {
+			last = d
+		}
+	}
+	return last.Uniques
 }
 
 func (c *collector) runTraffic(ctx context.Context, p projectConfig) error {
 	base, auth := c.api.github+"/repos/"+p.GitHub+"/traffic", c.cfg.github(p.GitHubTokenFile)
 	var views, clones trafficAnswer
 	var referrers []referrer
+	var paths []popularPath
 	if err := c.api.get(ctx, base+"/views", auth, &views); err != nil {
 		return err
 	}
 	if err := c.api.get(ctx, base+"/clones", auth, &clones); err != nil {
-		return err
-	}
-	if err := c.api.get(ctx, base+"/popular/referrers", auth, &referrers); err != nil {
 		return err
 	}
 	ps := c.st.project(p.Name)
@@ -100,7 +110,8 @@ func (c *collector) runTraffic(ctx context.Context, p projectConfig) error {
 		ps.Traffic = &trafficState{}
 	}
 	t := ps.Traffic
-	t.ViewUniques, t.CloneUniques, t.Referrers = views.Uniques, clones.Uniques, referrers
+	t.ViewUniques, t.CloneUniques = views.Uniques, clones.Uniques
+	t.ViewUniquesDay, t.CloneUniquesDay = lastFullDay(views.Views, c.now()), lastFullDay(clones.Clones, c.now())
 	for _, d := range views.Views {
 		t.Views.add(d.Day.UTC().Format(dayFormat), d.Count)
 	}
@@ -109,5 +120,24 @@ func (c *collector) runTraffic(ctx context.Context, p projectConfig) error {
 	}
 	t.Views.roll(c.now())
 	t.Clones.roll(c.now())
+
+	if err := c.api.get(ctx, base+"/popular/referrers", auth, &referrers); err != nil {
+		return err
+	}
+	t.Referrers = referrers
+	if err := c.api.get(ctx, base+"/popular/paths", auth, &paths); err != nil {
+		return err
+	}
+	root := "/" + p.GitHub
+	for i, path := range paths {
+		if len(path.Path) >= len(root) && strings.EqualFold(path.Path[:len(root)], root) {
+			if inside := path.Path[len(root):]; inside == "" {
+				paths[i].Path = "/"
+			} else if inside[0] == '/' {
+				paths[i].Path = inside
+			}
+		}
+	}
+	t.Paths = paths
 	return nil
 }

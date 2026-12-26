@@ -23,7 +23,9 @@ jobs:
       - run: go mod tidy -diff
       - run: go vet ./...
       - run: go test -race ./...
-      - run: go run . --config config.example.yaml --check-config
+      - run: |
+          for file in examples/minimal.yaml examples/full.yaml examples/links.yaml; do go run . --config "$file" --check-config; done
+          set -a; . examples/birdcount.env; go run . --check-config
 
   image:
     needs: test
