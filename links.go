@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -25,7 +26,7 @@ var (
 	metadataRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 )
 
-type click struct{ link, param, value string }
+type click struct{ project, link, param, value string }
 
 type clicks struct {
 	mu      sync.Mutex
@@ -53,7 +54,7 @@ func (c *clicks) drain() map[click]int64 {
 
 func (c *collector) runLinks(context.Context) error {
 	for key, count := range c.clicks.drain() {
-		st := c.st.link(key.link)
+		st := c.st.project(key.project).link(key.link)
 		if key.param == "" {
 			st.Clicks[key.value] += count
 			continue
@@ -104,12 +105,12 @@ func (l linkConfig) resolve(click url.Values) (string, url.Values) {
 	return target.String(), query
 }
 
-func (l linkConfig) keys(r *http.Request, query url.Values) []click {
+func (l linkConfig) keys(project string, r *http.Request, query url.Values) []click {
 	agent := r.UserAgent()
 	if agent == "" || automatedRE.MatchString(agent) || strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") {
-		return []click{{link: l.Name, value: clickAutomated}}
+		return []click{{project: project, link: l.Name, value: clickAutomated}}
 	}
-	keys := []click{{link: l.Name, value: clickBrowser}}
+	keys := []click{{project: project, link: l.Name, value: clickBrowser}}
 	for param, known := range l.Count {
 		value := valueOther
 		if got := query.Get(param); got == "" {
@@ -117,21 +118,34 @@ func (l linkConfig) keys(r *http.Request, query url.Values) []click {
 		} else if slices.Contains(known, got) {
 			value = got
 		}
-		keys = append(keys, click{l.Name, param, value})
+		keys = append(keys, click{project, l.Name, param, value})
 	}
 	return keys
 }
 
+func (c *collector) findLink(project, name string) (linkConfig, bool) {
+	for _, p := range c.cfg.Projects {
+		if p.Name == project {
+			for _, l := range p.Links {
+				if l.Name == name {
+					return l, true
+				}
+			}
+		}
+	}
+	return linkConfig{}, false
+}
+
 func (c *collector) follow(w http.ResponseWriter, r *http.Request) {
-	i := slices.IndexFunc(c.cfg.Links, func(l linkConfig) bool { return l.Name == r.PathValue("name") })
-	if i < 0 {
+	project := r.PathValue("project")
+	link, ok := c.findLink(project, r.PathValue("name"))
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	link := c.cfg.Links[i]
 	target, query := link.resolve(r.URL.Query())
 	if r.Method == http.MethodGet {
-		c.clicks.add(link.keys(r, query))
+		c.clicks.add(link.keys(project, r, query))
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -140,16 +154,63 @@ func (c *collector) follow(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusFound)
 }
 
-func linkMetrics(e *exposition, l linkConfig, st *linkState) {
+func linkMetrics(e *exposition, project string, l linkConfig, st *linkState) {
 	if st == nil {
 		st = &linkState{}
 	}
 	for _, client := range []string{clickBrowser, clickAutomated} {
-		e.counter("birdcount_link_clicks_total", "Clicks on the link.", st.Clicks[client], "link", l.Name, "client", client)
+		e.counter("birdcount_link_clicks_total", "Clicks on the link.", st.Clicks[client], "project", project, "link", l.Name, "client", client)
 	}
 	for _, param := range slices.Sorted(maps.Keys(l.Count)) {
 		for _, value := range append(slices.Clone(l.Count[param]), valueOther, valueNone) {
-			e.counter("birdcount_link_param_clicks_total", "Browser clicks by tracking parameter.", st.Params[param][value], "link", l.Name, "param", param, "value", value)
+			e.counter("birdcount_link_param_clicks_total", "Browser clicks by tracking parameter.", st.Params[param][value], "project", project, "link", l.Name, "param", param, "value", value)
 		}
 	}
+}
+
+func validateLinks(links []linkConfig) []error {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	seen := map[string]bool{}
+	for i, l := range links {
+		at := fmt.Sprintf("links[%d]", i)
+		if !nameRE.MatchString(l.Name) {
+			fail("%s.name: %q must use a-z, 0-9, - and _", at, l.Name)
+		}
+		if seen[l.Name] {
+			fail("%s.name: %q is used twice", at, l.Name)
+		}
+		seen[l.Name] = true
+		if !plainURL(l.URL) {
+			fail("%s.url: must be an http or https address", at)
+		}
+		for _, name := range slices.Sorted(maps.Keys(l.Params)) {
+			if !paramRE.MatchString(name) || !acceptable(name, l.Params[name]) {
+				fail("%s.params.%s: the name or the value is not valid", at, name)
+			}
+		}
+		for _, pattern := range l.Pass {
+			if !paramRE.MatchString(strings.TrimSuffix(pattern, "*")) {
+				fail("%s.pass: %q must be a name or a prefix with * at the end", at, pattern)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(l.Count)) {
+			if _, fixed := l.Params[name]; !fixed && !l.passes(name) {
+				fail("%s.count.%s: this parameter is never set, add it to params or pass", at, name)
+			}
+			known := map[string]bool{}
+			for _, value := range l.Count[name] {
+				switch {
+				case !acceptable(name, value):
+					fail("%s.count.%s: %q is not valid", at, name, value)
+				case value == valueOther || value == valueNone:
+					fail("%s.count.%s: %q is reserved", at, name, value)
+				case known[value]:
+					fail("%s.count.%s: %q is used twice", at, name, value)
+				}
+				known[value] = true
+			}
+		}
+	}
+	return errs
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -38,6 +38,7 @@ type collector struct {
 	saved     time.Time
 	clicks    clicks
 	links     *source
+	images    imageStore
 	page      atomic.Pointer[page]
 }
 
@@ -47,6 +48,12 @@ func newCollector(cfg *config, st *state, api *client) *collector {
 		c.sources = append(c.sources, &source{kind: kind, name: name, every: every, run: run})
 	}
 	for _, p := range cfg.Projects {
+		if p.Images != nil {
+			add("images", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runImages(ctx, p) })
+			if p.Images.Repo != "" {
+				add("image_files", p.Name, time.Hour, func(ctx context.Context) error { return c.runImageFiles(ctx, p) })
+			}
+		}
 		if p.Cloudflare != nil {
 			add("cloudflare", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runCloudflare(ctx, p) })
 		}
@@ -75,7 +82,7 @@ func newCollector(cfg *config, st *state, api *client) *collector {
 		add("sponsors_income", s.Name, time.Hour, func(ctx context.Context) error { return c.runIncome(ctx, s) })
 		add("sponsors_events", s.Name, time.Hour, func(ctx context.Context) error { return c.runEvents(ctx, s) })
 	}
-	if len(cfg.Links) > 0 {
+	if slices.ContainsFunc(cfg.Projects, func(p projectConfig) bool { return len(p.Links) > 0 }) {
 		c.links = &source{kind: "links", name: "all", every: time.Minute, run: c.runLinks}
 		c.sources = append(c.sources, c.links)
 	}
@@ -158,12 +165,11 @@ func (c *collector) internalHandler() http.Handler {
 
 func (c *collector) publicHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /go/{name}", c.follow)
-	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) {
-		file := r.PathValue("file")
-		name, isJSON := strings.CutSuffix(file, ".json")
-		body, ok := c.page.Load().public[name]
-		if !isJSON || !ok {
+	mux.HandleFunc("GET /{project}/go/{name}", c.follow)
+	mux.HandleFunc("GET /{project}/{file}", c.serveImage)
+	mux.HandleFunc("GET /{project}/stats.json", func(w http.ResponseWriter, r *http.Request) {
+		body, ok := c.page.Load().public[r.PathValue("project")]
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}

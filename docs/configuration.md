@@ -17,7 +17,7 @@ BIRDCOUNT_PROJECTS__0__CLOUDFLARE__PATHS__0=/color/
 - Variables win over the file.
 - A list of plain values, such as `paths`, is replaced as a whole.
 - An unknown name or a skipped index stops the start.
-- Names in capitals become lower case. Link parameters written with lower case letters keep their case: `BIRDCOUNT_LINKS__0__PARAMS__customerId`.
+- Names in capitals become lower case. Link parameters written with lower case letters keep their case: `BIRDCOUNT_PROJECTS__0__LINKS__0__PARAMS__customerId`.
 - In Kubernetes set `enableServiceLinks: false` if a service is called `birdcount`, because Kubernetes adds its own `BIRDCOUNT_*` variables.
 
 ## Top level
@@ -29,7 +29,7 @@ BIRDCOUNT_PROJECTS__0__CLOUDFLARE__PATHS__0=/color/
 | `state` | State file. By default `state.json` in the working directory, which is `/data` in the image. Its directory must be writable. |
 | `github_token_file` | GitHub token. The value itself is accepted only as `BIRDCOUNT_GITHUB_TOKEN`. |
 | `cloudflare_token_file` | Cloudflare token. The value itself is accepted only as `BIRDCOUNT_CLOUDFLARE_TOKEN`. |
-| `projects`, `sponsors`, `links` | See below. At least one is needed. |
+| `projects`, `sponsors` | See below. At least one is needed. |
 
 ## `projects`
 
@@ -50,16 +50,19 @@ History belongs to `name`. Rename a project and it starts from zero.
 | `cloudflare.since`, `origin.since` | Where the first run starts, for example `2026-12-01T00:00:00Z`. By default counting starts now. |
 | `cloudflare.base`, `origin.base` | Number added to the total, to [carry over an older counter](deployment.md#moving-an-older-counter). |
 | `public` | Fields of the [public JSON](public-json.md). |
+| `links` | Counted redirects, see below. |
+| `images.repo` | Directory with [image templates](images.md) in the repository set as `github`, for example `.birdcount`. |
+| `images.dir` | Local directory with image templates, relative to the configuration file. Wins over `images.repo`. |
 
 ## `sponsors`
 
 A list of accounts, each with `name`, `github` (a user or an organization with a GitHub Sponsors profile) and an optional `token_file`. Only counts and sums are read, never names of sponsors.
 
-## `links`
+## `projects.links`
 
 | Setting | Meaning |
 |---|---|
-| `name` | The link is `/go/<name>`. |
+| `name` | The link is `/<project>/go/<name>`. |
 | `url` | Where it leads. |
 | `params` | Parameters added to every click. |
 | `pass` | Parameters taken from the click, by name or by prefix with `*`. By default `utm_*` and `metadata_*`. |

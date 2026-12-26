@@ -1,21 +1,28 @@
 # Links
 
-Counted redirects, for example to your sponsors page. They need `public_listen`.
+Counted redirects, for example to your sponsors page.
 
 ```yaml
-links:
-  - name: sponsor
-    url: https://github.com/sponsors/acme
-    params:
-      metadata_campaign: icons
-    count:
-      metadata_source: [readme, site, docs]
+public_listen: ":9101"
+projects:
+  - name: icons
+    links:
+      - name: website
+        url: https://icons.example.com
+      - name: sponsor
+        url: https://github.com/sponsors/acme
+        params:
+          metadata_campaign: icons
+        count:
+          metadata_source: [readme, site, docs]
 ```
+
+This gives `/icons/go/website` and `/icons/go/sponsor`.
 
 Use a different parameter in each place:
 
 ```markdown
-[Sponsor](https://stats.example.com/go/sponsor?metadata_source=readme)
+[Sponsor](https://stats.example.com/icons/go/sponsor?metadata_source=readme)
 ```
 
 ## How parameters are mixed

@@ -30,8 +30,8 @@ Referrers and pages are the top 10 of the last 14 days. They overlap from day to
 | `birdcount_sponsors` | gauge | `account`, `kind` = `recurring`, `one_time` |
 | `birdcount_sponsors_monthly_income_usd`, `_next_payout_usd`, `_lifetime_usd` | gauge | `account` |
 | `birdcount_sponsor_events_total` | counter | `account`, `event` |
-| `birdcount_link_clicks_total` | counter | `link`, `client` = `browser`, `automated` |
-| `birdcount_link_param_clicks_total` | counter | `link`, `param`, `value` |
+| `birdcount_link_clicks_total` | counter | `project`, `link`, `client` = `browser`, `automated` |
+| `birdcount_link_param_clicks_total` | counter | `project`, `link`, `param`, `value` |
 
 ## Health
 
@@ -76,5 +76,5 @@ sum by (from) (increase(birdcount_downloads_total{project="icons"}[1d]))
 Clicks by source:
 
 ```promql
-sum by (value) (increase(birdcount_link_param_clicks_total{link="sponsor", param="metadata_source"}[7d]))
+sum by (value) (increase(birdcount_link_param_clicks_total{project="icons", link="sponsor", param="metadata_source"}[7d]))
 ```

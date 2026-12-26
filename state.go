@@ -16,7 +16,6 @@ type state struct {
 	Version  int                      `json:"version"`
 	Projects map[string]*projectState `json:"projects"`
 	Sponsors map[string]*sponsorState `json:"sponsors"`
-	Links    map[string]*linkState    `json:"links"`
 }
 
 type linkState struct {
@@ -25,14 +24,15 @@ type linkState struct {
 }
 
 type projectState struct {
-	Cloudflare *cloudflareState `json:"cloudflare,omitempty"`
-	Origin     *originState     `json:"origin,omitempty"`
-	Repo       *repoState       `json:"repo,omitempty"`
-	Traffic    *trafficState    `json:"traffic,omitempty"`
-	Releases   map[string]int64 `json:"releases,omitempty"`
-	NPM        *ledger          `json:"npm,omitempty"`
-	Crates     *int64           `json:"crates,omitempty"`
-	Docker     *int64           `json:"docker,omitempty"`
+	Cloudflare *cloudflareState      `json:"cloudflare,omitempty"`
+	Origin     *originState          `json:"origin,omitempty"`
+	Repo       *repoState            `json:"repo,omitempty"`
+	Traffic    *trafficState         `json:"traffic,omitempty"`
+	Releases   map[string]int64      `json:"releases,omitempty"`
+	NPM        *ledger               `json:"npm,omitempty"`
+	Crates     *int64                `json:"crates,omitempty"`
+	Docker     *int64                `json:"docker,omitempty"`
+	Links      map[string]*linkState `json:"links,omitempty"`
 }
 
 type cloudflareState struct {
@@ -143,7 +143,10 @@ func (s *state) sponsor(name string) *sponsorState {
 	return s.Sponsors[name]
 }
 
-func (s *state) link(name string) *linkState {
+func (s *projectState) link(name string) *linkState {
+	if s.Links == nil {
+		s.Links = map[string]*linkState{}
+	}
 	if s.Links[name] == nil {
 		s.Links[name] = &linkState{Clicks: map[string]int64{}, Params: map[string]map[string]int64{}}
 	}
@@ -171,17 +174,18 @@ func loadState(path string) (*state, error) {
 	if st.Sponsors == nil {
 		st.Sponsors = map[string]*sponsorState{}
 	}
-	if st.Links == nil {
-		st.Links = map[string]*linkState{}
-	}
 	return st, nil
 }
 
-func (s *state) save(path string) (err error) {
+func (s *state) save(path string) error {
 	data, err := json.MarshalIndent(s, "", " ")
 	if err != nil {
 		return err
 	}
+	return replaceFile(path, data)
+}
+
+func replaceFile(path string, data []byte) (err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".birdcount-*")
 	if err != nil {
 		return err

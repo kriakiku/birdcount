@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -50,6 +51,11 @@ func run(cfg *config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if slices.ContainsFunc(cfg.Projects, func(p projectConfig) bool { return p.Images != nil }) {
+		if err := haveTools(); err != nil {
+			return err
+		}
+	}
 	st, err := loadState(cfg.State)
 	if err != nil {
 		return err

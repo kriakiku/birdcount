@@ -21,14 +21,16 @@ projects:
       from_cache: from_cache
       from_servers: from_servers
       stars: stars
-
-links:
-  - name: sponsor
-    url: https://github.com/sponsors/acme
-    params:
-      metadata_campaign: icons
-    count:
-      metadata_source: [readme, site, docs]
+    links:
+      - name: sponsor
+        url: https://github.com/sponsors/acme
+        params:
+          metadata_campaign: icons
+        count:
+          metadata_source: [readme, site, docs]
+    images:
+      repo: .birdcount
+      dir: images
 
 sponsors:
   - name: acme

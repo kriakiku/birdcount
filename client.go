@@ -45,6 +45,9 @@ func (c *client) do(ctx context.Context, method, url string, auth secret, body [
 	}
 	req.Header.Set("User-Agent", "birdcount/"+version)
 	req.Header.Set("Accept", "application/json")
+	if _, raw := into.(*[]byte); raw {
+		req.Header.Set("Accept", "application/vnd.github.raw")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -69,6 +72,10 @@ func (c *client) do(ctx context.Context, method, url string, auth secret, body [
 	}
 	if len(data) > maxBody {
 		return fmt.Errorf("%s: the answer is too large", req.URL.Host)
+	}
+	if raw, ok := into.(*[]byte); ok {
+		*raw = data
+		return nil
 	}
 	if err := json.Unmarshal(data, into); err != nil {
 		return fmt.Errorf("%s: %w", req.URL.Host, err)

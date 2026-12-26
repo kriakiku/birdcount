@@ -137,7 +137,7 @@ func cdnConfig() *config {
 func (f *fixture) public() map[string]any {
 	f.t.Helper()
 	res := httptest.NewRecorder()
-	f.publicHandler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/icons.json", nil))
+	f.publicHandler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/icons/stats.json", nil))
 	var out map[string]any
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		f.t.Fatalf("%d %s", res.Code, res.Body)
@@ -401,10 +401,10 @@ func TestHandlersAreSeparate(t *testing.T) {
 	}{
 		{f.publicHandler(), "/metrics", 404},
 		{f.publicHandler(), "/icons", 404},
-		{f.publicHandler(), "/other.json", 404},
-		{f.publicHandler(), "/icons.json", 200},
+		{f.publicHandler(), "/other/stats.json", 404},
+		{f.publicHandler(), "/icons/stats.json", 200},
 		{f.internalHandler(), "/metrics", 200},
-		{f.internalHandler(), "/icons.json", 404},
+		{f.internalHandler(), "/icons/stats.json", 404},
 	} {
 		res := httptest.NewRecorder()
 		tc.handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, tc.path, nil))
@@ -464,17 +464,16 @@ func TestOriginRejectsPartialAnswer(t *testing.T) {
 func TestClicksDoNotWaitForAllSources(t *testing.T) {
 	f := newFixture(t, &config{
 		PublicListen: ":0",
-		Projects:     []projectConfig{{Name: "a", Docker: "acme/a"}, {Name: "b", Docker: "acme/b"}},
-		Links:        []linkConfig{{Name: "go", URL: "https://a.test"}},
+		Projects:     []projectConfig{{Name: "a", Docker: "acme/a", Links: []linkConfig{{Name: "go", URL: "https://a.test"}}}, {Name: "b", Docker: "acme/b"}},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	f.mux.HandleFunc("/docker/v2/repositories/acme/a/", func(w http.ResponseWriter, _ *http.Request) {
-		f.click(http.MethodGet, "/go/go", browser)
+		f.click(http.MethodGet, "/a/go/go", browser)
 		f.at = f.at.Add(2 * time.Minute)
 		_, _ = io.WriteString(w, `{"pull_count":1}`)
 	})
 	f.mux.HandleFunc("/docker/v2/repositories/acme/b/", func(w http.ResponseWriter, _ *http.Request) {
-		f.wantMetric(`birdcount_link_clicks_total{link="go",client="browser"} 1`)
+		f.wantMetric(`birdcount_link_clicks_total{project="a",link="go",client="browser"} 1`)
 		cancel()
 	})
 	f.loop(ctx)

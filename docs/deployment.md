@@ -7,18 +7,24 @@
 `listen` is private: it shows income and every number you did not publish. Expose only `public_listen`:
 
 ```nginx
-location = /stats.json { proxy_pass http://127.0.0.1:9101/icons.json; }
-location /go/          { proxy_pass http://127.0.0.1:9101; }
+location / { proxy_pass http://127.0.0.1:9101; }
 ```
 
-Do not cache `/go/`, or clicks are lost.
+Do not cache `/<project>/go/`, or clicks are lost. The answers say so themselves, so a cache that respects `Cache-Control` needs no settings.
 
 ## Several servers
 
 Every number must be counted in one place only.
 
-- Run **one** birdcount with `projects` and `sponsors`. A second one reads the same totals, and adding them up doubles everything. After downtime it catches up by itself.
-- Run one with only `links` on **each** server that receives visitors. Each counts its own clicks, so the sum is right, and a link keeps working when a server is down.
+- Run **one** birdcount with the sources, `sponsors` and `images`. A second one reads the same totals, and adding them up doubles everything. After downtime it catches up by itself.
+- Run one with the same project names but only `links` on **each** server that receives visitors. Each counts its own clicks, so the sum is right, and a link keeps working when a server is down.
+
+The servers answer `/<project>/go/` themselves and pass everything else to the first one:
+
+```nginx
+location ~ ^/[^/]+/go/ { proxy_pass http://127.0.0.1:9101; }
+location /             { proxy_pass http://10.0.0.1:9101; }
+```
 
 `origin.query` should add up all servers itself:
 

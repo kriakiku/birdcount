@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,7 +28,7 @@ type config struct {
 	CloudflareTokenFile string          `yaml:"cloudflare_token_file"`
 	Projects            []projectConfig `yaml:"projects"`
 	Sponsors            []sponsorConfig `yaml:"sponsors"`
-	Links               []linkConfig    `yaml:"links"`
+	dir                 string
 }
 
 type linkConfig struct {
@@ -48,6 +49,13 @@ type projectConfig struct {
 	Cloudflare      *cloudflareConfig `yaml:"cloudflare"`
 	Origin          *originConfig     `yaml:"origin"`
 	Public          map[string]string `yaml:"public"`
+	Links           []linkConfig      `yaml:"links"`
+	Images          *imagesConfig     `yaml:"images"`
+}
+
+type imagesConfig struct {
+	Dir  string `yaml:"dir"`
+	Repo string `yaml:"repo"`
 }
 
 type cloudflareConfig struct {
@@ -139,6 +147,7 @@ func loadConfig(path string, environ []string) (*config, error) {
 	if err := decode(root, cfg); err != nil {
 		return nil, fmt.Errorf("configuration with %s* variables: %w", envPrefix, err)
 	}
+	cfg.dir = filepath.Dir(path)
 	return cfg, cfg.validate()
 }
 
@@ -279,17 +288,18 @@ func child(node *yaml.Node, key string) *yaml.Node {
 }
 
 var (
-	nameRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	loginRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
-	repoRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
-	npmRE    = regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*$`)
-	crateRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
-	dockerRE = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9][a-z0-9._-]*$`)
-	zoneRE   = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	hostRE   = regexp.MustCompile(`^[a-z0-9.-]+$`)
-	pathRE   = regexp.MustCompile(`^/[^%"\\\s]*$`)
-	paramRE  = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-	fieldRE  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	nameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	loginRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+	repoRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+	npmRE     = regexp.MustCompile(`^(@[a-z0-9~._-]+/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*$`)
+	crateRE   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+	dockerRE  = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9][a-z0-9._-]*$`)
+	zoneRE    = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	hostRE    = regexp.MustCompile(`^[a-z0-9.-]+$`)
+	pathRE    = regexp.MustCompile(`^/[^%"\\\s]*$`)
+	paramRE   = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	repoDirRE = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	fieldRE   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
 func plainURL(address string) bool {
@@ -331,8 +341,8 @@ func (c *config) validate() error {
 		}
 	}
 
-	if len(c.Projects)+len(c.Sponsors)+len(c.Links) == 0 {
-		fail("nothing to count: add projects, sponsors or links")
+	if len(c.Projects)+len(c.Sponsors) == 0 {
+		fail("nothing to count: add projects or sponsors")
 	}
 	if c.Listen == "" {
 		fail("listen: must not be empty")
@@ -357,8 +367,8 @@ func (c *config) validate() error {
 		match(at+".npm", p.NPM, npmRE)
 		match(at+".crates", p.Crates, crateRE)
 		match(at+".docker", p.Docker, dockerRE)
-		if p.GitHub == "" && p.NPM == "" && p.Crates == "" && p.Docker == "" && p.Cloudflare == nil && p.Origin == nil {
-			fail("%s: no source is set", at)
+		if p.GitHub == "" && p.NPM == "" && p.Crates == "" && p.Docker == "" && p.Cloudflare == nil && p.Origin == nil && len(p.Links) == 0 {
+			fail("%s: no source and no link is set", at)
 		}
 		if cf := p.Cloudflare; cf != nil {
 			if !zoneRE.MatchString(cf.Zone) {
@@ -392,8 +402,19 @@ func (c *config) validate() error {
 				fail("%s.origin.base: must not be negative", at)
 			}
 		}
-		if len(p.Public) > 0 && c.PublicListen == "" {
-			fail("%s.public: set public_listen as well", at)
+		if c.PublicListen == "" && (len(p.Public) > 0 || len(p.Links) > 0 || p.Images != nil) {
+			fail("%s: public, links and images need public_listen", at)
+		}
+		if im := p.Images; im != nil {
+			if im.Dir == "" && im.Repo == "" {
+				fail("%s.images: set dir, repo or both", at)
+			}
+			if im.Repo != "" && (p.GitHub == "" || !repoDirRE.MatchString(im.Repo) || strings.Contains(im.Repo, "..")) {
+				fail("%s.images.repo: must be a directory in the repository set as github", at)
+			}
+		}
+		for _, err := range validateLinks(p.Links) {
+			fail("%s.%w", at, err)
 		}
 		for _, field := range slices.Sorted(maps.Keys(p.Public)) {
 			if !fieldRE.MatchString(field) || field == "version" || field == "generated_at" {
@@ -422,50 +443,6 @@ func (c *config) validate() error {
 		if !c.github(s.TokenFile).set() {
 			fail("%s: no token, set token_file, github_token_file or %sGITHUB_TOKEN", at, envPrefix)
 		}
-	}
-	seen = map[string]bool{}
-	for i, l := range c.Links {
-		at := fmt.Sprintf("links[%d]", i)
-		if !nameRE.MatchString(l.Name) {
-			fail("%s.name: %q must use a-z, 0-9, - and _", at, l.Name)
-		}
-		if seen[l.Name] {
-			fail("%s.name: %q is used twice", at, l.Name)
-		}
-		seen[l.Name] = true
-		if !plainURL(l.URL) {
-			fail("%s.url: must be an http or https address", at)
-		}
-		for _, name := range slices.Sorted(maps.Keys(l.Params)) {
-			if !paramRE.MatchString(name) || !acceptable(name, l.Params[name]) {
-				fail("%s.params.%s: the name or the value is not valid", at, name)
-			}
-		}
-		for _, pattern := range l.Pass {
-			if !paramRE.MatchString(strings.TrimSuffix(pattern, "*")) {
-				fail("%s.pass: %q must be a name or a prefix with * at the end", at, pattern)
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(l.Count)) {
-			if _, fixed := l.Params[name]; !fixed && !l.passes(name) {
-				fail("%s.count.%s: this parameter is never set, add it to params or pass", at, name)
-			}
-			known := map[string]bool{}
-			for _, value := range l.Count[name] {
-				switch {
-				case !acceptable(name, value):
-					fail("%s.count.%s: %q is not valid", at, name, value)
-				case value == valueOther || value == valueNone:
-					fail("%s.count.%s: %q is reserved", at, name, value)
-				case known[value]:
-					fail("%s.count.%s: %q is used twice", at, name, value)
-				}
-				known[value] = true
-			}
-		}
-	}
-	if len(c.Links) > 0 && c.PublicListen == "" {
-		fail("links: set public_listen as well")
 	}
 	return errors.Join(errs...)
 }

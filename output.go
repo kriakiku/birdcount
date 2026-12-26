@@ -67,17 +67,19 @@ func (c *collector) renderMetrics() []byte {
 		}
 	}
 	for _, p := range c.cfg.Projects {
-		if st := c.st.Projects[p.Name]; st != nil {
-			c.projectMetrics(e, p, st)
+		st := c.st.Projects[p.Name]
+		if st == nil {
+			st = &projectState{}
+		}
+		c.projectMetrics(e, p, st)
+		for _, l := range p.Links {
+			linkMetrics(e, p.Name, l, st.Links[l.Name])
 		}
 	}
 	for _, s := range c.cfg.Sponsors {
 		if st := c.st.Sponsors[s.Name]; st != nil {
 			sponsorMetrics(e, s.Name, st)
 		}
-	}
-	for _, l := range c.cfg.Links {
-		linkMetrics(e, l, c.st.Links[l.Name])
 	}
 	var out bytes.Buffer
 	for _, name := range e.order {
@@ -232,14 +234,22 @@ func init() {
 	}
 }
 
-func (c *collector) renderPublic(p projectConfig) []byte {
-	out := map[string]any{"version": 1, "generated_at": c.now().UTC().Format(time.RFC3339)}
+func (c *collector) publicCounts(p projectConfig) map[string]int64 {
+	out := map[string]int64{}
 	if st := c.st.Projects[p.Name]; st != nil {
 		for field, value := range p.Public {
 			if count, ok := publicValues[value](p, st); ok {
 				out[field] = count
 			}
 		}
+	}
+	return out
+}
+
+func (c *collector) renderPublic(p projectConfig) []byte {
+	out := map[string]any{"version": 1, "generated_at": c.now().UTC().Format(time.RFC3339)}
+	for field, count := range c.publicCounts(p) {
+		out[field] = count
 	}
 	data, err := json.Marshal(out)
 	if err != nil {

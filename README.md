@@ -1,15 +1,19 @@
 <div align="center">
 
-![birdcount](docs/brand/banner.svg)
+<br>
 
-**Requests, downloads, stars, visitors, sponsors and clicks of your projects, in one small service that keeps the history.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.svg">
+  <img src="docs/brand/banner.svg" alt="birdcount" height="72">
+</picture>
+
+Know how much your open source is used
 
 [![CI](https://github.com/kriakiku/birdcount/actions/workflows/ci.yml/badge.svg)](https://github.com/kriakiku/birdcount/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/kriakiku/birdcount?color=ff7a59)](https://github.com/kriakiku/birdcount/releases)
-[![Image](https://img.shields.io/badge/ghcr.io-kriakiku%2Fbirdcount-2496ED?logo=docker&logoColor=white)](https://github.com/kriakiku/birdcount/pkgs/container/birdcount)
-[![License: MIT](https://img.shields.io/badge/license-MIT-ffc857)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/kriakiku/birdcount?color=ff6b4a)](https://github.com/kriakiku/birdcount/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-ff6b4a)](LICENSE)
 
-[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Metrics](docs/metrics.md) · [Public JSON](docs/public-json.md) · [Links](docs/links.md) · [Deployment](docs/deployment.md)
+[Quick start](#quick-start) · [Configuration](docs/configuration.md) · [Metrics](docs/metrics.md) · [Public JSON](docs/public-json.md) · [Links](docs/links.md) · [Images](docs/images.md) · [Deployment](docs/deployment.md)
 
 </div>
 
@@ -22,9 +26,10 @@ flowchart LR
   R[npm, crates.io, Docker Hub] --> B
   S[GitHub Sponsors] --> B
   P[Your servers through Prometheus] --> B
-  V[Visitors] -- "/go/sponsor" --> B
+  V[Visitors] -- "/icons/go/sponsor" --> B
   B((birdcount)) -- "/metrics" --> G[Prometheus, Grafana]
-  B -- "/icons.json" --> W[Your website]
+  B -- "/icons/stats.json" --> W[Your website]
+  B -- "/icons/og.png" --> O[Social cards and READMEs]
 ```
 
 ## What it counts
@@ -43,7 +48,7 @@ flowchart LR
 - **It survives downtime.** Traffic is counted in closed windows. After a stop birdcount continues from the last counted window and reports any time it could not recover.
 - **It keeps totals.** Views older than 14 days and downloads of deleted releases stay counted.
 - **It is private by default.** Nothing is public until you list it. Income cannot be published at all. Clicks are counted without storing addresses, cookies or referrers.
-- **It is small.** One binary, one JSON state file, no database, one dependency: the YAML parser.
+- **It is small.** One binary, one JSON state file, no database, one dependency: the YAML parser. Pictures are drawn by [resvg](https://github.com/linebender/resvg), which comes with the image.
 
 ## Quick start
 
@@ -87,7 +92,7 @@ projects:
 ```
 
 ```js
-const { stars, downloads } = await (await fetch("https://stats.example.com/icons.json")).json();
+const { stars, downloads } = await (await fetch("https://stats.example.com/icons/stats.json")).json();
 ```
 
 Every project has its own address and its own fields. [More about the public JSON](docs/public-json.md).
@@ -95,16 +100,31 @@ Every project has its own address and its own fields. [More about the public JSO
 ## Count clicks
 
 ```yaml
-links:
-  - name: sponsor
-    url: https://github.com/sponsors/acme
-    params:
-      metadata_campaign: icons
-    count:
-      metadata_source: [readme, site, docs]
+projects:
+  - name: icons
+    links:
+      - name: sponsor
+        url: https://github.com/sponsors/acme
+        params:
+          metadata_campaign: icons
+        count:
+          metadata_source: [readme, site, docs]
 ```
 
-`/go/sponsor?metadata_source=readme` leads to `github.com/sponsors/acme?metadata_campaign=icons&metadata_source=readme` and counts the click. [More about links](docs/links.md).
+`/icons/go/sponsor?metadata_source=readme` leads to `github.com/sponsors/acme?metadata_campaign=icons&metadata_source=readme` and counts the click. [More about links](docs/links.md).
+
+## Draw pictures with live numbers
+
+Put a normal SVG with placeholders into `.birdcount/og.svg` of your repository:
+
+```xml
+<g data-row="10">
+  <path d="..."/>
+  <text><tspan font-weight="600">{{stars}}</tspan> stars</text>
+</g>
+```
+
+birdcount serves it as `/icons/og.png` and `/icons/og.svg` and moves the neighbours when a number gets longer. [More about images](docs/images.md).
 
 ## Examples
 
@@ -113,6 +133,7 @@ links:
 | [minimal.yaml](examples/minimal.yaml) | One project, no tokens |
 | [full.yaml](examples/full.yaml) | Every source |
 | [links.yaml](examples/links.yaml) | Only links, for a server that receives visitors |
+| [images/og.svg](examples/images/og.svg) | A social card with live numbers |
 | [birdcount.env](examples/birdcount.env) | The same settings as environment variables |
 | [docker-compose.yml](examples/docker-compose.yml) | A locked down container |
 | [prometheus.yml](examples/prometheus.yml), [alerts.yml](examples/alerts.yml) | Scraping and alerts |
@@ -123,10 +144,11 @@ links:
 - [Metrics](docs/metrics.md): every metric, queries for Grafana
 - [Public JSON](docs/public-json.md): publishing totals
 - [Links](docs/links.md): counted redirects and tracking parameters
+- [Images](docs/images.md): social cards and banners from SVG templates
 - [Deployment](docs/deployment.md): reverse proxy, several servers, backups, moving an older counter
 - [How it counts](docs/how-it-counts.md): windows, gaps and the limits of each source
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
 
 ## License
 
-[MIT](LICENSE). The banner uses outlines of [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), SIL Open Font License.
+[MIT](LICENSE). The logo and the image use [Inter](https://github.com/rsms/inter), SIL Open Font License.

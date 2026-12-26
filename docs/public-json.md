@@ -1,6 +1,6 @@
 # Public JSON
 
-Each project can have its own public file at `/<name>.json` on `public_listen`. A project without `public` has none.
+Each project can have its own public file at `/<name>/stats.json` on `public_listen`. A project without `public` has none.
 
 ```yaml
 public_listen: ":9101"

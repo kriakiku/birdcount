@@ -34,6 +34,7 @@ Release downloads are kept by file with the highest number seen. Checksums, sign
 |---|---|
 | Links | minute |
 | Cloudflare, your servers | 5 minutes |
+| Images | 5 minutes |
 | Repository | 15 minutes |
 | Everything else | hour |
 

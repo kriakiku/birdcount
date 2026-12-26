@@ -1,9 +1,19 @@
 public_listen: ":9101"
 
-links:
-  - name: sponsor
-    url: https://github.com/sponsors/acme
-    params:
-      metadata_campaign: icons
-    count:
-      metadata_source: [readme, site, docs]
+projects:
+  - name: icons
+    links:
+      - name: website
+        url: https://icons.example.com
+        params:
+          utm_campaign: icons
+        count:
+          utm_source: [github, npm, docs]
+      - name: self-hosted
+        url: https://docs.example.com/self-hosting
+      - name: sponsor
+        url: https://github.com/sponsors/acme
+        params:
+          metadata_campaign: icons
+        count:
+          metadata_source: [readme, site, docs]
