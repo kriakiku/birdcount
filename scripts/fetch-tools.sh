@@ -7,7 +7,11 @@ resvg=https://github.com/linebender/resvg/releases/download/v0.51.0
 inter=https://raw.githubusercontent.com/google/fonts/dbfdcd6cf817c18d0ea706577a40d9c490f2d821/ofl/inter
 
 fetch() {
-  wget -q -O "$2" "$1"
+  for wait in 2 5 10 20 40 0; do
+    wget -q -O "$2" "$1" && break
+    [ "$wait" != 0 ] || return 1
+    sleep "$wait"
+  done
   echo "$3  $2" | sha256sum -c - >/dev/null
 }
 
