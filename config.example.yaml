@@ -1,0 +1,28 @@
+listen: ":9100"
+public_listen: ":9101"
+state: /data/state.json
+
+github_token_file: /run/secrets/github
+cloudflare_token_file: /run/secrets/cloudflare
+
+projects:
+  - name: icons
+    github: acme/icons
+    npm: "@acme/icons"
+    crates: icons
+    docker: acme/icons
+    cloudflare:
+      zone: 0123456789abcdef0123456789abcdef
+      paths: ["/color/", "/mono/"]
+    origin:
+      url: http://127.0.0.1:8428
+      query: sum(increase(icons_requests_total[$window]))
+    public:
+      icons_served: served
+      from_cache: from_cache
+      from_servers: from_servers
+      stars: stars
+
+sponsors:
+  - name: acme
+    github: acme

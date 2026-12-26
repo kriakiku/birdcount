@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	retryAfter = 5 * time.Minute
+	runLimit   = 5 * time.Minute
+)
+
+type source struct {
+	kind, name string
+	every      time.Duration
+	run        func(context.Context) error
+	next       time.Time
+	ran, ok    bool
+	succeeded  time.Time
+}
+
+type page struct {
+	metrics []byte
+	public  map[string][]byte
+}
+
+type collector struct {
+	cfg       *config
+	st        *state
+	api       *client
+	now       func() time.Time
+	sources   []*source
+	retention map[string]time.Duration
+	saved     time.Time
+	page      atomic.Pointer[page]
+}
+
+func newCollector(cfg *config, st *state, api *client) *collector {
+	c := &collector{cfg: cfg, st: st, api: api, now: time.Now, retention: map[string]time.Duration{}}
+	add := func(kind, name string, every time.Duration, run func(context.Context) error) {
+		c.sources = append(c.sources, &source{kind: kind, name: name, every: every, run: run})
+	}
+	for _, p := range cfg.Projects {
+		if p.Cloudflare != nil {
+			add("cloudflare", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runCloudflare(ctx, p) })
+		}
+		if p.Origin != nil {
+			add("origin", p.Name, 5*time.Minute, func(ctx context.Context) error { return c.runOrigin(ctx, p) })
+		}
+		if p.GitHub != "" {
+			add("github_repo", p.Name, 15*time.Minute, func(ctx context.Context) error { return c.runRepo(ctx, p) })
+			add("github_releases", p.Name, time.Hour, func(ctx context.Context) error { return c.runReleases(ctx, p) })
+			if cfg.github(p.GitHubTokenFile).set() {
+				add("github_traffic", p.Name, time.Hour, func(ctx context.Context) error { return c.runTraffic(ctx, p) })
+			}
+		}
+		if p.NPM != "" {
+			add("npm", p.Name, time.Hour, func(ctx context.Context) error { return c.runNPM(ctx, p) })
+		}
+		if p.Crates != "" {
+			add("crates", p.Name, time.Hour, func(ctx context.Context) error { return c.runCrates(ctx, p) })
+		}
+		if p.Docker != "" {
+			add("docker", p.Name, time.Hour, func(ctx context.Context) error { return c.runDocker(ctx, p) })
+		}
+	}
+	for _, s := range cfg.Sponsors {
+		add("sponsors", s.Name, time.Hour, func(ctx context.Context) error { return c.runSponsors(ctx, s) })
+		add("sponsors_income", s.Name, time.Hour, func(ctx context.Context) error { return c.runIncome(ctx, s) })
+		add("sponsors_events", s.Name, time.Hour, func(ctx context.Context) error { return c.runEvents(ctx, s) })
+	}
+	return c
+}
+
+func (c *collector) loop(ctx context.Context) {
+	for {
+		wake := c.now().Add(time.Hour)
+		for _, s := range c.sources {
+			if !s.next.After(c.now()) {
+				c.collect(ctx, s)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			if s.next.Before(wake) {
+				wake = s.next
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(max(wake.Sub(c.now()), time.Second)):
+		}
+	}
+}
+
+func (c *collector) collect(ctx context.Context, s *source) {
+	limited, cancel := context.WithTimeout(ctx, runLimit)
+	err := s.run(limited)
+	cancel()
+	now := c.now()
+	s.next = now.Add(s.every)
+	if ctx.Err() == nil {
+		s.ran, s.ok = true, err == nil
+		if err != nil {
+			s.next = now.Add(min(s.every, retryAfter))
+			slog.Warn("source failed", "source", s.kind, "name", s.name, "error", err)
+		} else {
+			s.succeeded = now
+		}
+	}
+	if err := c.st.save(c.cfg.State); err != nil {
+		slog.Error("state is not saved", "error", err)
+	} else {
+		c.saved = now
+	}
+	c.publish()
+}
+
+func (c *collector) publish() {
+	next := &page{metrics: c.renderMetrics(), public: map[string][]byte{}}
+	for _, p := range c.cfg.Projects {
+		if len(p.Public) > 0 {
+			next.public[p.Name] = c.renderPublic(p)
+		}
+	}
+	c.page.Store(next)
+}
+
+func (c *collector) internalHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = w.Write(c.page.Load().metrics)
+	})
+	mux.HandleFunc("GET /healthz", healthy)
+	return mux
+}
+
+func (c *collector) publicHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		name, isJSON := strings.CutSuffix(file, ".json")
+		body, ok := c.page.Load().public[name]
+		if !isJSON || !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "application/json")
+		h.Set("Cache-Control", "public, max-age=60")
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(body)
+	})
+	mux.HandleFunc("GET /healthz", healthy)
+	return mux
+}
+
+func healthy(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) }
